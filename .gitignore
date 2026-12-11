@@ -1,0 +1,21 @@
+node_modules
+dist
+.next
+.turbo
+.env
+.env.local
+.env.production
+.env.*.local
+*.log
+*.tgz
+*.zip
+*.tsbuildinfo
+.DS_Store
+coverage
+
+# Local video production workspaces (keeps production homepage video in apps/website/public/videos/)
+marketing-videos/
+marketing-videos-v2/
+marketing-videos-v3/
+marketing-videos-v4/
+.agents/

@@ -1,0 +1,27 @@
+{
+  "name": "botdeck-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "workers/*"
+  ],
+  "scripts": {
+    "prisma:generate": "prisma generate --schema=prisma/schema.prisma",
+    "prisma:push": "prisma db push --schema=prisma/schema.prisma",
+    "prisma:seed": "tsx prisma/seed.ts",
+    "build:packages": "npm run build --workspace=@botdeck/shared-types && npm run build --workspace=@botdeck/configuration && npm run build --workspace=@botdeck/validation && npm run build --workspace=@botdeck/ui",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:crypto": "tsx --test packages/configuration/src/crypto.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "prisma": "^5.22.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0"
+  }
+}

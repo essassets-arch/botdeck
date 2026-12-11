@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" fill="none">
+  <defs>
+    <linearGradient id="bdApple" x1="12" y1="12" x2="168" y2="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06B6D4"/>
+      <stop offset="52%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+  </defs>
+  <rect width="180" height="180" rx="42" fill="url(#bdApple)"/>
+  <path d="M45 117L90 140L135 117" stroke="rgba(255,255,255,0.55)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M45 94L90 117L135 94" stroke="rgba(255,255,255,0.82)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M90 40L136 63.5L90 87L44 63.5L90 40Z" fill="#FFFFFF"/>
+  <circle cx="90" cy="63.5" r="9.5" fill="#2563EB"/>
+</svg>
