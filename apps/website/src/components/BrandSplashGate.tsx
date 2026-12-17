@@ -22,11 +22,13 @@ export function BrandSplashGate() {
     const alreadySeen = window.sessionStorage.getItem(SPLASH_SESSION_KEY) === '1';
     if (alreadySeen && !forcePreview) return;
 
-    window.sessionStorage.setItem(SPLASH_SESSION_KEY, '1');
     setPhase('showing');
 
     const fadeTimer = window.setTimeout(() => setPhase('fading'), forcePreview ? 1800 : 650);
-    const hideTimer = window.setTimeout(() => setPhase('hidden'), forcePreview ? 2150 : 980);
+    const hideTimer = window.setTimeout(() => {
+      window.sessionStorage.setItem(SPLASH_SESSION_KEY, '1');
+      setPhase('hidden');
+    }, forcePreview ? 2150 : 980);
 
     return () => {
       window.clearTimeout(fadeTimer);
