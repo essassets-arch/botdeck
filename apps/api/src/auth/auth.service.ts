@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as crypto from 'crypto';
-import { hashPassword, sha256Hex, verifyPassword } from '@botdeck/configuration';
+import { decryptSecret, getPublicBaseUrl, hashPassword, sha256Hex, verifyPassword } from '@botdeck/configuration';
 import { sanitizeSlug, isValidEmail } from '@botdeck/validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../common/audit.module';
@@ -20,6 +20,8 @@ const REFRESH_TTL_DAYS = 14;
 const VERIFY_TTL_MINUTES = 10;
 const MAX_VERIFY_ATTEMPTS_PER_15M = 5;
 const MAX_OTP_WRONG_TRIES = 5;
+const MAX_LOGIN_FAILURES_PER_15M = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 
 function maskPhoneNumber(phone: string | null | undefined): string | null {
   if (!phone) return null;
@@ -39,6 +41,8 @@ function timingSafeHexEqual(a: string, b: string): boolean {
 
 @Injectable()
 export class AuthService {
+  private readonly failedLogins = new Map<string, { count: number; lockedUntil: number; firstFailureAt: number }>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
@@ -303,14 +307,48 @@ export class AuthService {
     meta: { ip?: string; userAgent?: string },
   ) {
     const email = dto.email.trim().toLowerCase();
+    const now = Date.now();
+    const failEntry = this.failedLogins.get(email);
+    if (failEntry && failEntry.lockedUntil > now) {
+      const waitMin = Math.max(1, Math.ceil((failEntry.lockedUntil - now) / 60_000));
+      throw new HttpException(
+        `Too many failed login attempts. Try again in ${waitMin} minute(s).`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { email },
       include: { organization: { include: { plan: true } } },
     });
 
     if (!user || !verifyPassword(dto.password, user.passwordHash)) {
+      const prev = failEntry && now - failEntry.firstFailureAt < LOGIN_LOCKOUT_MS
+        ? failEntry
+        : { count: 0, lockedUntil: 0, firstFailureAt: now };
+      const nextCount = prev.count + 1;
+      const lockedUntil = nextCount >= MAX_LOGIN_FAILURES_PER_15M ? now + LOGIN_LOCKOUT_MS : 0;
+      this.failedLogins.set(email, {
+        count: nextCount,
+        lockedUntil,
+        firstFailureAt: prev.firstFailureAt,
+      });
+      if (user) {
+        await this.audit.log({
+          organizationId: user.organizationId,
+          actorUserId: user.id,
+          actorEmail: email,
+          action: lockedUntil > 0 ? 'AUTH_LOGIN_LOCKED' : 'AUTH_LOGIN_FAILED',
+          resourceType: 'User',
+          resourceId: user.id,
+          ipAddress: meta.ip,
+          metadata: { attemptCount: nextCount },
+        });
+      }
       throw new UnauthorizedException('Invalid email or password.');
     }
+
+    this.failedLogins.delete(email);
 
     if (!user.isActive) {
       throw new ForbiddenException('This user account has been deactivated.');
@@ -362,7 +400,8 @@ export class AuthService {
       !session ||
       session.revokedAt !== null ||
       session.expiresAt <= new Date() ||
-      !session.user.isActive
+      !session.user.isActive ||
+      (!session.user.isSuperAdmin && session.user.organization.isSuspended)
     ) {
       throw new UnauthorizedException('Refresh session is invalid or expired.');
     }
@@ -599,5 +638,124 @@ export class AuthService {
       apiAccessEnabled: user.organization.plan.apiAccessEnabled,
       isSuspended: user.organization.isSuspended,
     };
+  }
+
+  async requestPasswordReset(emailRaw: string, meta: { ip?: string }) {
+    const email = emailRaw.trim().toLowerCase();
+    const genericResponse = {
+      ok: true,
+      message: 'If an account matches this email, password reset instructions have been sent.',
+    };
+    if (!isValidEmail(email)) return genericResponse;
+
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user || !user.isActive) return genericResponse;
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = Date.now() + 15 * 60 * 1000;
+
+    await this.prisma.systemSetting.upsert({
+      where: { key: `pwreset:${tokenHash}` },
+      create: {
+        key: `pwreset:${tokenHash}`,
+        value: JSON.stringify({ userId: user.id, expiresAt }),
+      },
+      update: {
+        value: JSON.stringify({ userId: user.id, expiresAt }),
+      },
+    });
+
+    await this.audit.log({
+      organizationId: user.organizationId,
+      actorUserId: user.id,
+      actorEmail: user.email,
+      action: 'AUTH_PASSWORD_RESET_REQUESTED',
+      resourceType: 'User',
+      resourceId: user.id,
+      ipAddress: meta.ip,
+    });
+
+    // Deliver reset link via verified Telegram DM if available
+    if (user.telegramUserId) {
+      const authBot = await this.resolvePlatformAuthBot();
+      if (authBot) {
+        try {
+          const botToken = decryptSecret(authBot.tokenEnc);
+          const resetUrl = `${getPublicBaseUrl()}/login?resetToken=${rawToken}`;
+          await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: user.telegramUserId,
+              text:
+                `🔐 <b>BotDeck Password Reset</b>\n\n` +
+                `Use this one-time link within 15 minutes to reset your password:\n${resetUrl}\n\n` +
+                `If you did not request this, ignore this message.`,
+              parse_mode: 'HTML',
+            }),
+          }).catch(() => {});
+        } catch {
+          // Best-effort Telegram delivery
+        }
+      }
+    }
+
+    return genericResponse;
+  }
+
+  async resetPassword(rawToken: string, newPassword: string, meta: { ip?: string }) {
+    const tokenHash = sha256Hex(rawToken.trim());
+    const key = `pwreset:${tokenHash}`;
+    const record = await this.prisma.systemSetting.findUnique({ where: { key } });
+    if (!record) {
+      throw new BadRequestException('Invalid or expired password reset token.');
+    }
+
+    let payload: { userId?: string; expiresAt?: number } = {};
+    try {
+      payload = JSON.parse(record.value);
+    } catch {
+      await this.prisma.systemSetting.delete({ where: { key } }).catch(() => {});
+      throw new BadRequestException('Invalid password reset token.');
+    }
+
+    // Consume token immediately (single-use)
+    await this.prisma.systemSetting.delete({ where: { key } }).catch(() => {});
+
+    if (!payload.userId || !payload.expiresAt || payload.expiresAt <= Date.now()) {
+      throw new BadRequestException('Password reset token has expired. Please request a new one.');
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: payload.userId } });
+    if (!user || !user.isActive) {
+      throw new BadRequestException('Account is unavailable.');
+    }
+
+    // Update password and revoke ALL active sessions
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash: hashPassword(newPassword) },
+      }),
+      this.prisma.userSession.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+
+    this.failedLogins.delete(user.email);
+
+    await this.audit.log({
+      organizationId: user.organizationId,
+      actorUserId: user.id,
+      actorEmail: user.email,
+      action: 'AUTH_PASSWORD_RESET_COMPLETED',
+      resourceType: 'User',
+      resourceId: user.id,
+      ipAddress: meta.ip,
+    });
+
+    return { ok: true, message: 'Password updated cleanly. Please sign in with your new password.' };
   }
 }

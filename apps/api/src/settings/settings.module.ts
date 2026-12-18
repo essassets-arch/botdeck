@@ -302,6 +302,10 @@ export class SettingsService {
       );
     }
 
+    if (dto.role === 'OWNER' && user.role !== 'OWNER') {
+      throw new BadRequestException('Only a workspace OWNER can invite another OWNER.');
+    }
+
     const email = dto.email.trim().toLowerCase();
     const exists = await this.prisma.user.findUnique({ where: { email } });
     if (exists) throw new ConflictException('A user with this email already exists.');
@@ -347,11 +351,27 @@ export class SettingsService {
     });
     if (!target) throw new NotFoundException('Team member not found.');
 
-    return this.prisma.user.update({
+    if ((target.role === 'OWNER' || role === 'OWNER') && user.role !== 'OWNER') {
+      throw new BadRequestException('Only a workspace OWNER can assign or modify OWNER roles.');
+    }
+
+    const updated = await this.prisma.user.update({
       where: { id: target.id },
       data: { role },
       select: { id: true, email: true, fullName: true, role: true, isActive: true },
     });
+
+    await this.audit.log({
+      organizationId: user.organizationId,
+      actorUserId: user.id,
+      actorEmail: user.email,
+      action: 'TEAM_ROLE_UPDATED',
+      resourceType: 'User',
+      resourceId: target.id,
+      metadata: { oldRole: target.role, newRole: role },
+    });
+
+    return updated;
   }
 
   async removeTeamMember(user: RequestUser, memberId: string) {
@@ -362,6 +382,9 @@ export class SettingsService {
       where: { id: memberId, organizationId: user.organizationId },
     });
     if (!target) throw new NotFoundException('Team member not found.');
+    if (target.role === 'OWNER' && user.role !== 'OWNER') {
+      throw new BadRequestException('Only a workspace OWNER can remove another OWNER.');
+    }
     if (target.isSuperAdmin) {
       throw new BadRequestException('Cannot remove a platform Super Admin from workspace.');
     }

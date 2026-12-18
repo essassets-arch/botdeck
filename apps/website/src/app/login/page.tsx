@@ -17,6 +17,7 @@ export default function LoginPage() {
     try {
       const res = await fetch('/api/v1/auth/login', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
@@ -27,7 +28,6 @@ export default function LoginPage() {
         );
       }
       localStorage.setItem('botdeck_access_token', data.accessToken);
-      localStorage.setItem('botdeck_refresh_token', data.refreshToken);
       window.location.href = '/dashboard';
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');

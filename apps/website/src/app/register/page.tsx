@@ -107,6 +107,7 @@ export default function RegisterPage() {
     try {
       const res = await fetch('/api/v1/auth/register', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
@@ -121,7 +122,6 @@ export default function RegisterPage() {
         );
       }
       localStorage.setItem('botdeck_access_token', data.accessToken);
-      localStorage.setItem('botdeck_refresh_token', data.refreshToken);
       window.location.href = '/dashboard/billing';
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create workspace.');

@@ -23,16 +23,24 @@ export class RateLimitMiddleware implements NestMiddleware {
       this.lastCleanup = now;
     }
 
-    const path = req.originalUrl || req.url;
-    // Telegram webhooks can burst legitimately; apply higher cap per IP
-    const isWebhook = path.includes('/webhooks/telegram/');
-    const isAuth = path.includes('/auth/login') || path.includes('/auth/register');
+    const rawPath = (req.originalUrl || req.url || '').split('?')[0];
+    // Telegram webhooks can burst legitimately; match exact path prefix (never query string)
+    const isWebhook = rawPath.startsWith('/api/v1/webhooks/telegram/');
+    const isAuth =
+      rawPath.startsWith('/api/v1/auth/login') ||
+      rawPath.startsWith('/api/v1/auth/register') ||
+      rawPath.startsWith('/api/v1/auth/telegram-verify/start') ||
+      rawPath.startsWith('/api/v1/auth/forgot-password') ||
+      rawPath.startsWith('/api/v1/auth/reset-password');
     const maxRequests = isWebhook ? 1200 : isAuth ? 30 : 240;
 
-    const ip =
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
-      req.socket.remoteAddress ||
-      'unknown';
+    // Prefer Nginx-set X-Real-IP ($remote_addr) over client-spoofable leftmost X-Forwarded-For
+    const xRealIp = (req.headers['x-real-ip'] as string | undefined)?.trim();
+    const xff = (req.headers['x-forwarded-for'] as string | undefined)
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const ip = xRealIp || (xff && xff.length > 0 ? xff[xff.length - 1] : undefined) || req.socket.remoteAddress || 'unknown';
     const bucketKey = `${isAuth ? 'auth' : isWebhook ? 'wh' : 'api'}:${ip}`;
 
     const entry = this.store.get(bucketKey) ?? { timestamps: [] };

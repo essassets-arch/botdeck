@@ -32,9 +32,20 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { TenantGuard } from '../common/guards/tenant.guard';
 import { AuthModule } from '../auth/auth.module';
 
+const WS_ALLOWED_ORIGINS = (process.env.CORS_ORIGINS || 'https://botdeck.emperorsmartsolutions.com')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 @WebSocketGateway({
   cors: {
-    origin: true,
+    origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+      if (!origin || WS_ALLOWED_ORIGINS.includes(origin) || WS_ALLOWED_ORIGINS.includes('*')) {
+        callback(null, true);
+      } else {
+        callback(new Error('Origin not permitted by BotDeck WebSocket CORS policy'));
+      }
+    },
     credentials: true,
   },
   path: '/socket.io',
@@ -72,12 +83,16 @@ export class InboxGateway implements OnGatewayConnection, OnGatewayDisconnect {
         include: { user: { include: { organization: true } } },
       });
 
+      const org = session?.user?.organization;
       if (
         !session ||
         session.revokedAt ||
         session.expiresAt <= new Date() ||
+        session.userId !== payload.sub ||
         !session.user.isActive ||
-        session.user.organization.isSuspended
+        !org ||
+        org.isSuspended ||
+        (!session.user.isSuperAdmin && org.planExpiresAt !== null && org.planExpiresAt <= new Date())
       ) {
         client.disconnect(true);
         return;

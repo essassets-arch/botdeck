@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -54,6 +55,10 @@ export class JwtAuthGuard implements CanActivate {
         throw new UnauthorizedException('Invalid or revoked API key.');
       }
 
+      if (!apiKey.organization?.plan?.apiAccessEnabled) {
+        throw new ForbiddenException('Developer API access is not enabled on your current plan.');
+      }
+
       // Async lastUsedAt update
       void this.prisma.apiKey
         .update({ where: { id: apiKey.id }, data: { lastUsedAt: new Date() } })
@@ -63,7 +68,7 @@ export class JwtAuthGuard implements CanActivate {
         id: apiKey.createdBy.id,
         email: apiKey.createdBy.email,
         fullName: apiKey.createdBy.fullName,
-        role: 'ADMIN',
+        role: apiKey.createdBy.role,
         isSuperAdmin: false, // API keys never elevate to SuperAdmin
         organizationId: apiKey.organizationId,
         isApiKey: true,

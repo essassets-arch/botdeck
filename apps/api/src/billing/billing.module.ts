@@ -445,12 +445,14 @@ export class BillingService {
             });
 
             if (vipSub.telegramUserId) {
+              const escHtml = (s: string) =>
+                s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
               await this.telegram
                 .sendMessage(botToken, {
                   chat_id: vipSub.telegramUserId,
                   text:
-                    `✅ <b>Payment Confirmed — Welcome to ${vipSub.vipPlan.name}!</b>\n\n` +
-                    `Tap your private 1-person invite link below to join <b>${vipSub.vipPlan.chat.title}</b> (valid for 48 hours):\n` +
+                    `✅ <b>Payment Confirmed — Welcome to ${escHtml(vipSub.vipPlan.name)}!</b>\n\n` +
+                    `Tap your private 1-person invite link below to join <b>${escHtml(vipSub.vipPlan.chat.title)}</b> (valid for 48 hours):\n` +
                     `${invite.invite_link}` +
                     (expiresAt ? `\n\nAccess valid until: <b>${expiresAt.toDateString()}</b>` : ''),
                   parse_mode: 'HTML',
