@@ -26,7 +26,8 @@ for svc in "${SERVICES[@]}"; do
   ${COMPOSE_CMD} up -d --build --no-deps "${svc}"
 done
 
-echo "==> [3/4] Testing & reloading botdeck-nginx..."
+echo "==> [3/4] Refreshing botdeck-nginx (picks up any nginx.conf inode updates)..."
+${COMPOSE_CMD} up -d --force-recreate --no-deps nginx
 docker exec botdeck-nginx sh -c "nginx -t && nginx -s reload"
 
 echo "==> [4/4] BotDeck container status:"
